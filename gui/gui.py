@@ -9,7 +9,7 @@ root=tk.Tk(); root.title('Sensor Telemetry | ESP32-S3'); root.geometry('1100x760
 sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); sock.bind(('',5008)); sock.setblocking(False)
 status=tk.StringVar(value='Waiting for UDP :5008'); ttk.Label(root,textvariable=status,font=('Arial',15)).pack(pady=8)
 info=tk.StringVar(); ttk.Label(root,textvariable=info,justify='left').pack(pady=6)
-fig=Figure(figsize=(10,6),layout='tight'); axes=fig.subplots(2,2).flat
+fig=Figure(figsize=(10,6),layout='tight'); axes=list(fig.subplots(2,2).flat)
 keys=[('ax','ay','az'),('gx','gy','gz'),('roll','pitch'),('tof_mm',)]
 labels=['Acceleration (g)','Gyroscope (deg/s)','Gravity tilt (deg)','ToF (mm)']; history=deque(maxlen=200)
 canvas=FigureCanvasTkAgg(fig,master=root); canvas.get_tk_widget().pack(fill='both',expand=True)
