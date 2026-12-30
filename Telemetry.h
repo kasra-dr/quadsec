@@ -7,9 +7,33 @@ static bool teleStarted=false;
 static uint32_t teleLast=0, teleSeq=0;
 static void telemetryBegin(){
   WiFi.mode(WIFI_AP);
-  teleStarted=WiFi.softAP("DroneTelemetry", "BenchOnly2026");
-  if(teleStarted) teleUdp.begin(5006);
+  WiFi.setSleep(false);
+
+  WiFi.softAPConfig(
+    IPAddress(192,168,4,1),
+    IPAddress(192,168,4,1),
+    IPAddress(255,255,255,0)
+  );
+
+  teleStarted = WiFi.softAP(
+    "DroneTelemetry",
+    "BenchOnly2026",
+    6,
+    false,
+    4
+  );
+
+  if(teleStarted){
+    int result = teleUdp.begin(5006);
+
+    Serial.print("[WIFI] AP IP: ");
+    Serial.println(WiFi.softAPIP());
+    Serial.printf("[UDP] Bind result: %d\n", result);
+  }else{
+    Serial.println("[WIFI] AP START FAILED");
+  }
 }
+
 static String teleNum(bool valid,double v,int digits=3){return valid && isfinite(v)?String(v,digits):String("null");}
 static void telemetryTick(){
   if(!teleStarted || !sensorsIdle() || mode==PWM_FAULT) return;
@@ -35,6 +59,15 @@ static void telemetryTick(){
   size_t bytes = teleUdp.print(j);
   int result = teleUdp.endPacket();
 
-  Serial.printf("[UDP] Start=%d | Result=%d | Bytes=%u | Clients=%d\n",
-              started, result, (unsigned)bytes, WiFi.softAPgetStationNum());
+  static uint32_t lastUdpLog = 0;
+
+  if (millis() - lastUdpLog >= 2000) {
+      lastUdpLog = millis();
+
+      Serial.printf(
+          "[UDP] Start=%d | Result=%d | Bytes=%u | Clients=%d\n",
+          started, result, (unsigned)bytes,
+          WiFi.softAPgetStationNum()
+      );
+}
 }
