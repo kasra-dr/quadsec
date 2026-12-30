@@ -547,6 +547,7 @@ void readSerial(){
   }
 }
 
+#include "Telemetry.h"
 void setup(){
   Serial.begin(SERIAL_BAUD);
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
@@ -573,6 +574,7 @@ void setup(){
   if (!validPWM) {stopAll("PWM readback mismatch; verify signals", true); return;}
   logln("[READY FOR COMMANDS] Connect ESC battery; A then wait for tones. HELP for commands.");
   lastControl=micros();lastReport=millis();
+  telemetryBegin();
 }
 void loop(){
   uint32_t now=millis();
@@ -583,6 +585,7 @@ void loop(){
   if(elapsed>=PERIOD_US){lastControl=us;if(elapsed>20000 && mode==ARMED)stopAll("Control-loop deadline missed");control(fminf(elapsed*0.000001f,0.020f));}
   readSerial();
   serviceSensorData();
+  telemetryTick();
   if(telemetry && millis()-lastReport>=LOG_INTERVAL_MS){lastReport=millis();report();if(sensorLogs && sensorsIdle() && (gpsStarted || rawIMUEnabled || tofMode!=TOF_OFF || calibrated)) printSensors();}
   delay(1);
 }

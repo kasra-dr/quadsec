@@ -109,6 +109,43 @@ Idle only: DISARMED, READY, or PWM_FAULT.
 | `SENS` / `IMU` / `GPS` / `TOF` | Print current readings |
 | `SENS LOG 0` / `SENS LOG 1` | Periodic sensor dump off / on |
 
+## Wi-Fi Sensor Telemetry
+
+The ESP32-S3 exposes read-only sensor telemetry through a Wi-Fi access point and UDP broadcast. Network telemetry is intended for idle bench diagnostics with motor power disconnected.
+
+| Setting | Value |
+|---|---|
+| SSID | `DroneTelemetry` |
+| ESP32 address | `192.168.4.1` |
+| Broadcast address | `192.168.4.255` |
+| Destination UDP port | `5008` |
+| Nominal publish rate | 10 Hz |
+| Payload | JSON |
+
+Telemetry includes MPU6050 acceleration, angular velocity, roll, pitch and temperature, NEO-6M GPS fix and position data, and ToF distance. Unavailable readings are represented by `null`. Absolute yaw is unavailable.
+
+### Desktop GUI and Receiver
+
+1. Place `Telemetry.h` beside the sketch, include it before `setup()`, call `telemetryBegin()` in `setup()` and `telemetryTick()` after `serviceSensorData()` in `loop()`.
+2. Upload the firmware. With motor power disconnected, send `STOP`, `SENS INIT` and the appropriate ToF initialization command through Serial Monitor.
+3. Connect the receiving computer to `DroneTelemetry` using the password configured in the firmware.
+4. From the directory containing the Python scripts, run:
+
+```bash
+python -m pip install -r requirements.txt
+python gui.py
+```
+
+The GUI displays live sensor plots, GPS information, connection status and CSV logging. An independent receiving node can run:
+
+```bash
+python receiver.py
+```
+
+The receiver is not required by the GUI. Run the two programs on separate receiving nodes, or run only one at a time on the same computer. To change the destination port, keep the firmware, GUI and receiver port settings consistent. Allow inbound UDP on that port in the host firewall.
+
+Serial output is independent of UDP delivery. An offline GUI or a receiver waiting without output indicates that network reception has not been established. End-to-end UDP reception is currently unverified.
+
 ## Modes
 
 `DISARMED` > `ARMING` > `READY` > `MANUAL` / `MOTOR_TEST` / `ARMED` (reported as STABILIZED).
@@ -130,6 +167,8 @@ Idle only: DISARMED, READY, or PWM_FAULT.
 
 ## Known Issues
 
+- UDP telemetry reception is not yet verified end to end; serial sensor output alone does not confirm network delivery.
+
 - **ESC resets at high throttle.** Raising the output cap past roughly 1560 us causes 2-3 of 4 ESCs to brown out. Each motor peaks near 4 A, so four motors demand roughly 16 A. A 5 V / 2 A power-bank module cannot supply this. This is a supply problem, not a firmware bug.
 - Required fix is hardware: LiPo with an adequate discharge rating, a UBEC for the logic rail, and bulk capacitance on the ESC rail. Add real current sensing before pushing throttle limits.
 - Software ramp limiting and soft start only reduce inrush. They do not raise the available current.
@@ -140,6 +179,10 @@ Idle only: DISARMED, READY, or PWM_FAULT.
 
 ```
 final_drone/final_drone.ino   sketch
+Telemetry.h                   Wi-Fi telemetry module (beside sketch)
+gui.py                        desktop telemetry visualization
+receiver.py                   independent UDP receiver
+requirements.txt              Python dependencies
 docs/                         wiring and bench notes
 ```
 
