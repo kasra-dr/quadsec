@@ -1,0 +1,33 @@
+# Compile outputs
+build/
+*.bin
+*.elf
+*.hex
+*.map
+*.o
+*.a
+*.d
+
+# PlatformIO
+.pio/
+
+# Arduino / ESP32 debug
+debug.cfg
+debug_custom.json
+esp32.svd
+*.svd
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Never been commited
+secrets.h
+config_local.h
+*.env
