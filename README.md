@@ -38,7 +38,7 @@ Frame convention: X forward, Y left, Z up. IMU mounted level in this orientation
 
 - TinyGPSPlus
 - Adafruit_VL53L0X (+ Adafruit BusIO)
-- Wire (bundled)
+- Wire, WiFi and WiFiUdp (bundled)
 
 ## Build
 
@@ -52,7 +52,7 @@ Frame convention: X forward, Y left, Z up. IMU mounted level in this orientation
 - 115200 baud, newline-terminated, case-insensitive.
 - Max line length 79 chars. Overflow triggers a stop.
 - `!` acts immediately at character level. No newline needed.
-- Telemetry every 2 s while enabled.
+- Serial status and sensor logs every 2 s while enabled. UDP diagnostics also print every 2 s during network publishing.
 
 ## Commands
 
@@ -60,27 +60,27 @@ Frame convention: X forward, Y left, Z up. IMU mounted level in this orientation
 
 | Command | Action |
 |---|---|
-| `A` / `ARM` | 1000 us for 8 s, then READY |
+| `A` / `ARM` | 1000 us for 4 s, then READY |
 | `STOP` / `S` / `D` | Idle all ESCs, disarm |
 | `!` | Emergency stop, immediate |
-| `STATUS` | One-line state report |
+| `STATUS` | State report and PWM readback |
 | `PING` | Replies `PONG` |
-| `LOG 0` / `LOG 1` | Telemetry off / on |
+| `LOG 0` / `LOG 1` | Serial status logging off / on |
 | `HELP` / `H` | Command list |
 
 ### Manual and Motor Test
 
-Require READY. Power argument is 0-40 percent, mapped to 1000-1400 us.
+Start from READY. Power argument is 0-100 percent, mapped to 1000-2000 us (command range, not a validated safe operating range).
 
 | Command | Action |
 |---|---|
-| `T` | All motors 1150 us, 2 s |
+| `T` | All motors 1150 us, 10 s |
 | `1` | All motors 1150 us, 10 s |
 | `2` | All motors 1250 us, 10 s |
 | `3` | All motors 1400 us, 10 s |
-| `M <1-4> <pct>` | Single motor, 2 s |
-| `ALL <pct>` | All motors, 2 s |
-| `PULSE <1000-1400>` | All motors, direct us, 10 s |
+| `M <1-4> <pct>` | Single motor, 10 s |
+| `ALL <pct>` | All motors, 10 s |
+| `PULSE <1000-2000>` | All motors, direct us, 10 s |
 | `UP <0-5>` / `DOWN <0-5>` | Step throttle in percentage points, 10 s |
 | `+` / `-` | Step 2.5 points (25 us), 10 s |
 
@@ -91,7 +91,7 @@ Require READY. Power argument is 0-40 percent, mapped to 1000-1400 us.
 | `CAL` | Gyro bias + level check. DISARMED or READY only |
 | `STAB` | Enter stabilized at zero throttle. Needs READY + CAL + level |
 | `SET <thr> <roll> <pitch> <yaw>` | thr 0-30, roll/pitch +/-10 deg, yaw +/-30 deg/s |
-| `BENCH <thr> <roll> <pitch> <yaw>` | Same, hard 2 s cutoff |
+| `BENCH <thr> <roll> <pitch> <yaw>` | Same, 10 s cutoff |
 | `K` | Keepalive. 1 s timeout otherwise stops |
 
 ### Sensors
@@ -118,6 +118,8 @@ The ESP32-S3 exposes read-only sensor telemetry through a Wi-Fi access point and
 | SSID | `DroneTelemetry` |
 | ESP32 address | `192.168.4.1` |
 | Broadcast address | `192.168.4.255` |
+| Local UDP source port | `5006` |
+| Wi-Fi channel / max clients | 6 / 4 |
 | Destination UDP port | `5008` |
 | Nominal publish rate | 10 Hz |
 | Payload | JSON |
@@ -126,17 +128,18 @@ Telemetry includes MPU6050 acceleration, angular velocity, roll, pitch and tempe
 
 ### Desktop GUI and Receiver
 
-1. Place `Telemetry.h` beside the sketch, include it before `setup()`, call `telemetryBegin()` in `setup()` and `telemetryTick()` after `serviceSensorData()` in `loop()`.
+1. Open `quadsec.ino` in Arduino IDE. `Telemetry.h` is included automatically in the firmware build.
 2. Upload the firmware. With motor power disconnected, send `STOP`, `SENS INIT` and the appropriate ToF initialization command through Serial Monitor.
 3. Connect the receiving computer to `DroneTelemetry` using the password configured in the firmware.
-4. From the directory containing the Python scripts, run:
+4. From the repository root, run (Python with Tkinter required):
 
 ```bash
+cd gui
 python -m pip install -r requirements.txt
 python gui.py
 ```
 
-The GUI displays live sensor plots, GPS information, connection status and CSV logging. An independent receiving node can run:
+The GUI displays acceleration, gyroscope, gravity-based roll/pitch and ToF plots, GPS information, temperature and connection status. It writes `telemetry.csv` in the working directory, overwriting it on each launch. An independent receiving node can run:
 
 ```bash
 python receiver.py
@@ -144,7 +147,7 @@ python receiver.py
 
 The receiver is not required by the GUI. Run the two programs on separate receiving nodes, or run only one at a time on the same computer. To change the destination port, keep the firmware, GUI and receiver port settings consistent. Allow inbound UDP on that port in the host firewall.
 
-Serial output is independent of UDP delivery. An offline GUI or a receiver waiting without output indicates that network reception has not been established. End-to-end UDP reception is currently unverified.
+Serial output is independent of UDP delivery. An offline GUI or a receiver waiting without output indicates that network reception has not been established. UDP reception has been confirmed with `receiver.py`; GUI rendering on the target system remains to be verified. Network publishing is limited to DISARMED and READY.
 
 ## Modes
 
@@ -155,7 +158,7 @@ Serial output is independent of UDP delivery. An offline GUI or a receiver waiti
 
 | Parameter | Value |
 |---|---|
-| Output range | 1000-1400 us (0-40%) |
+| Output range | 1000-2000 us (manual command range); stabilized output capped at 40% |
 | `SET` collective cap | 30% |
 | Control loop | 250 Hz target |
 | ESC output rate | 50 Hz |
@@ -167,9 +170,9 @@ Serial output is independent of UDP delivery. An offline GUI or a receiver waiti
 
 ## Known Issues
 
-- UDP telemetry reception is not yet verified end to end; serial sensor output alone does not confirm network delivery.
+- Wi-Fi clients must remain connected to the ESP32 access point even though it provides no internet access. Check `Clients` in the UDP serial log.
 
-- **ESC resets at high throttle.** Raising the output cap past roughly 1560 us causes 2-3 of 4 ESCs to brown out. Each motor peaks near 4 A, so four motors demand roughly 16 A. A 5 V / 2 A power-bank module cannot supply this. This is a supply problem, not a firmware bug.
+- **ESC resets at high throttle.** Raising the output cap past roughly 1560 us causes 2-3 of 4 ESCs to brown out. Each motor peaks near 4 A, so four motors demand roughly 16 A. A 5 V / 2 A power-bank module cannot supply this. Power delivery is a suspected cause; the exact cause has not been verified.
 - Required fix is hardware: LiPo with an adequate discharge rating, a UBEC for the logic rail, and bulk capacitance on the ESC rail. Add real current sensing before pushing throttle limits.
 - Software ramp limiting and soft start only reduce inrush. They do not raise the available current.
 - PID gains need bench tuning per frame.
@@ -178,12 +181,17 @@ Serial output is independent of UDP delivery. An offline GUI or a receiver waiti
 ## Repository Layout
 
 ```
-final_drone/final_drone.ino   sketch
-Telemetry.h                   Wi-Fi telemetry module (beside sketch)
-gui.py                        desktop telemetry visualization
-receiver.py                   independent UDP receiver
-requirements.txt              Python dependencies
-docs/                         wiring and bench notes
+quadsec/
+  quadsec.ino          ESP32-S3 sketch
+  Telemetry.h          Wi-Fi telemetry module
+  gui/
+    gui.py             Desktop telemetry visualization
+    receiver.py        Independent UDP receiver
+    requirements.txt   Python dependencies
+    telemetry.csv      Generated telemetry log
+  .gitignore
+  README.md
+  LICENSE
 ```
 
 ## License
