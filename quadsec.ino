@@ -19,17 +19,18 @@ constexpr uint32_t PWM_HZ = 50;
 constexpr uint8_t PWM_BITS = 14;
 constexpr uint32_t PWM_STEPS = 1UL << PWM_BITS;
 constexpr uint32_t PWM_PERIOD_US = 20000;
-constexpr uint32_t IDLE_US = 1000, MAX_US = 1400;
-constexpr uint32_t ARM_MS = 8000, MANUAL_MS = 10000;
+constexpr uint32_t IDLE_US = 1000, MAX_US = 2000;
+constexpr uint32_t ARM_MS = 4000, MANUAL_MS = 10000;
 constexpr uint32_t ESC_UPDATE_US = 20000;
 constexpr float RAMP_PER_SEC = 0.05f; // 5 percentage points/sec
 
-constexpr float MAX_POWER = 0.40f; // 1400 us, not measured motor power
+constexpr float MAX_POWER = 1.0f; // manual ESC command range
+constexpr float STAB_MAX_POWER = 0.40f; // preserve original stabilization limit
 constexpr float MAX_BASE = 0.30f; // 1300 us, leave mixer headroom
 constexpr float CONTROL_MIN = 0.06f;
 constexpr uint32_t PERIOD_US = 4000; // 250 Hz target
 constexpr uint32_t LINK_TIMEOUT_MS = 1000;
-constexpr uint32_t TEST_MS = 2000;
+constexpr uint32_t TEST_MS = 10000;
 constexpr uint32_t LOG_INTERVAL_MS = 2000;
 constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr float TILT_LIMIT = 40.0f;
@@ -86,7 +87,7 @@ void logf(const char* fmt, ...) {
 void logln(const char* msg) { Serial.println(msg); }
 void serviceSerialTx() {} // no availableForWrite gate
 uint32_t pulseDuty(uint32_t us) { return (us*PWM_STEPS+PWM_PERIOD_US/2)/PWM_PERIOD_US; }
-uint32_t pulseFor(float p) { return IDLE_US+(uint32_t)lroundf(p*1000.0f); }
+uint32_t pulseFor(float p) { return IDLE_US+(uint32_t)lroundf(p*(MAX_US-IDLE_US)); }
 
 const char* modeName() {
   switch (mode) {
@@ -243,10 +244,10 @@ void mix(float t, float r, float p, float y, float out[4]) {
   float scale=1.0f;
   // Scale corrections together, keeping collective throttle constant.
   for (int i=0;i<4;i++) {
-    if (c[i]>0) scale=fminf(scale,(MAX_POWER-t)/c[i]);
+    if (c[i]>0) scale=fminf(scale,(STAB_MAX_POWER-t)/c[i]);
     if (c[i]<0) scale=fminf(scale,t/(-c[i]));
   }
-  for (int i=0;i<4;i++) out[i]=constrain(t+scale*c[i],0.0f,MAX_POWER);
+  for (int i=0;i<4;i++) out[i]=constrain(t+scale*c[i],0.0f,STAB_MAX_POWER);
   // Avoid integrator buildup when motor headroom is exhausted.
   if (scale < 0.999f) { rollPID.integral=0; pitchPID.integral=0; yawPID.integral=0; }
 }
@@ -435,18 +436,30 @@ void report() {
     requestedThrottle*100,throttle*100,(unsigned)pulseFor(motorPower[0]),(unsigned)pulseFor(motorPower[1]),
     (unsigned)pulseFor(motorPower[2]),(unsigned)pulseFor(motorPower[3]));
 }
+// Read-only LEDC diagnostics; does not change motor outputs.
+void reportPWM() {
+  for (int i=0; i<4; ++i) {
+    if (!attached[i]) { logf("[PWM] M%d NOT_ATTACHED\n", i+1); continue; }
+    uint32_t f=ledcReadFreq(MOTOR_PIN[i]);
+    uint32_t d=ledcRead(MOTOR_PIN[i]);
+    logf("[PWM] M%d GPIO%u freq=%lu Hz duty=%lu expected=%lu reset=%d\n",
+      i+1, MOTOR_PIN[i], (unsigned long)f, (unsigned long)d,
+      (unsigned long)pulseDuty(pulseFor(motorPower[i])), (int)esp_reset_reason());
+  }
+}
+
 void menu() {
-  logln("=== QuadESC V2.2 | PROPELLERS OFF | newline ===");
+  logln("=== QuadESC V2.2 Diagnostic | PROPELLERS OFF | newline ===");
   logln("A / ARM: idle 8 s, then READY (confirm ESC tones)");
   logln("T / 1 / 2 / 3: ALL 1150/1150/1250/1400 us (T=2s, others=10s)");
-  logln("M 1 15 / ALL 15: motor or all at 1150us, 2s");
-  logln("PULSE 1150: all ESCs in us, 10s; + / -: 25us steps");
+  logln("M 1 15 / ALL 15: motor or all, 0..100%, 2s");
+  logln("PULSE 1000..2000: all ESCs in us, 10s; + / -: 25us steps");
   logln("UP 0.5 / DOWN 0.5: adjust manual throttle percentage points");
   logln("CAL: calibrate IMU at idle. STAB: enable stabilized mode at zero");
   logln("SET 15 0 0 0: collective 0..30%, roll/pitch +/-10deg, yaw +/-30deg/s");
   logln("BENCH 15 0 0 0: stabilized test, hard 2s limit");
   logln("K: keepalive for STAB/SET (1s timeout). STOP/S: idle/disarm; ! immediate");
-  logln("D: disarm; STATUS; PING; LOG 0/1; HELP/H");
+  logln("D: disarm; STATUS (includes PWM readback); PING; LOG 0/1; HELP/H");
   logln("SENS INIT; IMU INIT; GPS INIT; SCAN; TOF I2C; TOF UART 9600/115200; TOF OFF");
   logln("SENS; IMU; GPS; TOF; SENS LOG 0/1 (diagnostics at idle only)");
 }
@@ -454,11 +467,11 @@ bool idleReady() { return mode==READY || mode==MANUAL || mode==MOTOR_TEST; }
 void startArm() {
   if (mode==PWM_FAULT) return;
   stopAll("Arming"); if(mode==PWM_FAULT) return;
-  mode=ARMING; armStart=millis(); logln("[ARMING] 1000us for 8 seconds");
+  mode=ARMING; armStart=millis(); logln("[ARMING] 1000us for 4 seconds");
 }
 void testMotors(int idx,float pct,uint32_t duration,bool manual) {
-  if(!idleReady() || idx<0 || idx>4 || !isfinite(pct) || pct<0 || pct>40) {
-    logln("[REJECT] Need READY (A, wait 8s); power 0..40"); return;
+  if(!idleReady() || idx<0 || idx>4 || !isfinite(pct) || pct<0 || pct>100) {
+    logln("[REJECT] Need READY (A, wait 8s); power 0..100"); return;
   }
   float out[4]={0,0,0,0};
   for(int i=0;i<4;i++) if(idx==0 || idx==i+1) out[i]=pct/100;
@@ -479,7 +492,7 @@ void command(char* text) {
   if(!n) return;
   if(!strcmp(text,"STOP")||!strcmp(text,"S")||!strcmp(text,"D")) {stopAll("Manual stop/disarm");return;}
   if(!strcmp(text,"HELP")||!strcmp(text,"H")){menu();return;}
-  if(!strcmp(text,"STATUS")){report();return;}
+  if(!strcmp(text,"STATUS")){report();reportPWM();return;}
   if(!strcmp(text,"PING")){logln("PONG");return;}
   if(!strcmp(text,"LOG 0")){telemetry=false;logln("[LOG] OFF");return;}
   if(!strcmp(text,"LOG 1")){telemetry=true;lastReport=millis();logln("[LOG] ON 2000ms");return;}
@@ -501,7 +514,7 @@ void command(char* text) {
     float p=0;uint32_t d=MANUAL_MS;
     switch(text[0]){
       case 'T':p=15;d=TEST_MS;break;case '1':p=15;break;case '2':p=25;break;case '3':p=40;break;
-      case '+':p=fminf(40,manualPower*100+2.5f);break;
+      case '+':p=fminf(100,manualPower*100+2.5f);break;
       case '-':p=fmaxf(0,manualPower*100-2.5f);break;
     }
     testMotors(0,p,d,true);return;
@@ -517,11 +530,11 @@ void command(char* text) {
   }
   if(sscanf(text,"M %d %f %c",&idx,&t,&extra)==2 && idx>=1 && idx<=4){testMotors(idx,t,TEST_MS,false);return;}
   if(sscanf(text,"ALL %f %c",&t,&extra)==1){testMotors(0,t,TEST_MS,false);return;}
-  if(sscanf(text,"PULSE %f %c",&t,&extra)==1 && isfinite(t) && t>=1000 && t<=1400){testMotors(0,(t-1000)/10,MANUAL_MS,true);return;}
+  if(sscanf(text,"PULSE %f %c",&t,&extra)==1 && isfinite(t) && t>=1000 && t<=MAX_US){testMotors(0,(t-1000)/10,MANUAL_MS,true);return;}
   bool up=sscanf(text,"UP %f %c",&t,&extra)==1;
   if(up || sscanf(text,"DOWN %f %c",&t,&extra)==1){
     if(!isfinite(t)||t<=0||t>5){logln("[REJECT] Step 0..5 percentage points");return;}
-    testMotors(0,constrain(manualPower*100+(up?t:-t),0.0f,40.0f),MANUAL_MS,true);return;
+    testMotors(0,constrain(manualPower*100+(up?t:-t),0.0f,100.0f),MANUAL_MS,true);return;
   }
   logln("[REJECT] Unknown/invalid command. Send HELP.");
 }
@@ -545,7 +558,7 @@ void setup(){
     if(!attached[i]||!ledcWrite(MOTOR_PIN[i],pulseDuty(IDLE_US))){stopAll("PWM initialization failure",true);return;}
   }
   delay(300);
-  logln("[BOOT] QuadESC V2.2 | 50 Hz / 14 bits / 1000 us idle");
+  logln("[BOOT] QuadESC V2.2 Diagnostic | 50 Hz / 14 bits / 1000 us idle");
   esp_reset_reason_t resetReason = esp_reset_reason();
   logf("[BOOT] Reset reason=%d%s\n", (int)resetReason,
        resetReason == ESP_RST_BROWNOUT ? " (BROWNOUT) - inspect power supply" : "");
